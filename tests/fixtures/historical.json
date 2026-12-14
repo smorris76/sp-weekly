@@ -1,0 +1,11 @@
+{
+  "note": "Synthetic offline acceptance data for the specified Dec 6–13 manual window; not live evidence or real advisory diffs.",
+  "cutoff": "2026-12-13",
+  "baseline_observed": "2026-12-05T12:00:00+00:00",
+  "updated_observed": "2026-12-12T12:00:00+00:00",
+  "new_security": ["0232", "0233", "0234", "0235", "0236", "0237", "0238", "0239"],
+  "revised_security": ["0231", "0230", "0201", "0203", "0214", "0215", "0216"],
+  "article_only": ["0201", "0203"],
+  "two_revisions": "0231",
+  "expected": {"security_new": 8, "security_revised": 7, "field_new": 1, "releases_new": 2, "other_new": 0}
+}
