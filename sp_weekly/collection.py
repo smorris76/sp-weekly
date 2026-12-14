@@ -1,3 +1,4 @@
+import http.client
 import socket
 import time
 import urllib.error
@@ -53,12 +54,18 @@ class Fetcher:
                     raw = r.read(MAX_BYTES + 1)
                     if len(raw) > MAX_BYTES:
                         raise FetchError('response exceeds 4 MiB limit', r.status)
+                    # A bounded read can return short on EOF without raising IncompleteRead.
+                    remaining = getattr(r, 'length', None)
+                    if isinstance(remaining, int) and remaining > 0:
+                        raise http.client.IncompleteRead(raw, remaining)
                     return Response(raw, r.url, r.status, r.headers.get_content_charset() or 'utf-8')
             except urllib.error.HTTPError as e:
                 error = FetchError('HTTP ' + str(e.code), e.code)
                 e.close()
                 if e.code not in (429, 500, 502, 503, 504):
                     raise error from None
+            except http.client.HTTPException:
+                error = FetchError('incomplete or invalid HTTP response')
             except (urllib.error.URLError, TimeoutError, socket.timeout, OSError):
                 error = FetchError('network failure or timeout')
             if attempt + 1 < self.attempts:

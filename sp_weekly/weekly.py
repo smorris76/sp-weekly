@@ -29,17 +29,48 @@ def contains(value, start, end):
     return stamp(start) <= value < stamp(end)
 
 
-def publication_event(item):
-    effective = item['published_at']
-    late = False
-    # Baseline history is not "newly released" on the collection date.
-    if not item['bootstrap']:
-        # reporting_window returns the last completed week; next week's start is its end.
-        _, current_start = reporting_window(now=datetime.fromisoformat(item['first_seen']))
-        if effective < stamp(current_start):
-            effective = item['first_seen']
-            late = True
-    return effective, late
+def publication_event(item, start, previous_new):
+    # A Friday refresh can finish after 04:00 but still precede the issue freeze.
+    # Use the actual publication instant, then carry missed entries only once.
+    published = item['published_at']
+    if (not item['bootstrap'] and published < stamp(start) <= item['first_seen']
+            and (item['feed'], item['stable_id']) not in previous_new):
+        return item['first_seen'], True
+    return published, False
+
+
+def article_at_cutoff(db, item_id, cutoff):
+    # A -> B -> A reuses an observation, so order fetches, not unique payloads.
+    query = """SELECT f.*, o.payload FROM article_fetches f
+               JOIN observations o ON o.id=f.observation_id
+               WHERE f.item_id=? AND f.status='ok' """
+    row = db.execute(query + 'AND f.attempted_at < ? ORDER BY f.attempted_at DESC, f.id DESC LIMIT 1',
+                     (item_id, cutoff)).fetchone()
+    if row is None:
+        row = db.execute(query + 'ORDER BY f.attempted_at, f.id LIMIT 1', (item_id,)).fetchone()
+    return row
+
+
+def attach_source_versions(db, selection, item_id, revisions, cutoff):
+    """Keep current retrieval diagnostics separate from the issue's source text."""
+    selection['revision_history'] = [r for r in revisions if r['first_seen'] < cutoff]
+    later = next((r for r in revisions if r['kind'] == 'feed_change'
+                  and r['first_seen'] >= cutoff), None)
+    if later:
+        before = db.execute("SELECT payload FROM observations WHERE item_id=? AND kind='feed' AND fingerprint=?",
+                            (item_id, later['before_hash'])).fetchone()
+        if before:
+            old = json.loads(before[0])
+            selection.update({k: old[k] for k in ('title', 'url', 'excerpt', 'excerpt_truncated')})
+    selection['feed_first_seen_after_cutoff'] = selection['first_seen'] >= cutoff
+    full = article_at_cutoff(db, item_id, cutoff)
+    if full:
+        selection['article_evidence'] = json.loads(full['payload'])
+        selection['article_evidence_at'] = full['attempted_at']
+        selection['article_evidence_after_cutoff'] = full['attempted_at'] >= cutoff
+        selection['article_evidence_observation_id'] = full['observation_id']
+        if selection['article_evidence_after_cutoff']:
+            selection['article_warning'] = 'Only post-cutoff article evidence available. Do not attribute later changes to this issue.'
 
 
 def revision_event(row):
@@ -59,13 +90,16 @@ def build_evidence(db, start, end, created_at):
                     start_utc=stamp(start), cutoff_utc=stamp(end), timezone='America/Chicago',
                     interval='start inclusive; cutoff exclusive', feeds=[], selected=[], gaps=[],
                     selection_policy={
-                        'publication': 'Publication instant; old bootstrap items remain historical. Later discoveries from earlier reporting weeks carry at first observation.',
+                        'publication': 'Original publication time through issue freeze. Missed non-bootstrap items carry at first observation unless already included in the preceding issue.',
                         'revision': 'Date-only/undated changes use first observation. Bootstrap rows from the preceding reporting week or later carry once as source-reported changes; older rows remain history. No historical body diff is inferred.',
                         'counts': 'Unique items per feed. New items with revisions count once as new. Unknown counts are null; observed counts are lower bounds.',
                         'freeze': 'First dry-run freezes evidence for this cutoff; subsequent collection cannot alter it.',
                     })
     if end > datetime.fromisoformat(created_at):
         raise SourceError('cutoff must have elapsed before evidence can be frozen')
+    previous = db.execute('SELECT evidence FROM issues WHERE cutoff=?', (stamp(start),)).fetchone()
+    previous_entries = json.loads(previous[0])['selected'] if previous else []
+    previous_new = {(s['feed'], s['id']) for s in previous_entries if s['classification'] == 'new'}
     last_run = db.execute('SELECT * FROM runs ORDER BY id DESC LIMIT 1').fetchone()
     evidence['last_collection_run'] = dict(last_run) if last_run else None
     if last_run and not last_run['completed_at']:
@@ -135,7 +169,7 @@ def build_evidence(db, start, end, created_at):
                           excerpt_truncated=source['excerpt_truncated'],
                           full_article=article_status, revision_history=revisions)
             coverage['inventory'].append(record)
-            pub_at, late_publication = publication_event(item)
+            pub_at, late_publication = publication_event(item, start, previous_new)
             is_new = contains(pub_at, start, end)
             selected_rows = []
             for row in revisions:
@@ -151,9 +185,7 @@ def build_evidence(db, start, end, created_at):
                                  effective_at=pub_at if is_new else min(r['effective_at'] for r in selected_rows),
                                  late_discovered=late_publication if is_new else any(r['late_discovered'] for r in selected_rows),
                                  changes=selected_rows)
-                full = latest_observation(db, item_id, 'article')
-                if full:
-                    selection['article_evidence'] = json.loads(full['payload'])
+                attach_source_versions(db, selection, item_id, revisions, stamp(end))
                 evidence['selected'].append(selection)
                 coverage['observed_new' if is_new else 'observed_revised'] += 1
         if latest and latest['status'] == 'ok' and not coverage['gaps']:

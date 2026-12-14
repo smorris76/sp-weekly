@@ -3,7 +3,8 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from http.client import IncompleteRead
+from unittest.mock import MagicMock, patch
 from xml.sax.saxutils import escape
 
 from sp_weekly.collection import FetchError, Fetcher, PublicRedirect, Response, collect
@@ -240,15 +241,108 @@ class EvidenceTests(unittest.TestCase):
 
     def test_late_publication_after_bootstrap_carries_once(self):
         self.collect()
+        prior = freeze(self.db, '2026-12-13', '2026-12-13T10:05:00+00:00')
         self.at = '2026-12-13T12:00:00+00:00'
         self.sources.items['releases'].append(item(FEEDS[4], 'late', '2026-12-08 12:00:00 +0000'))
         self.collect()
-        self.assertFalse(self.evidence()['selected'])
+        self.assertFalse(prior['selected'])
+        self.assertEqual(prior, freeze(self.db, '2026-12-13', self.at))
         selected = self.evidence('2026-12-20')['selected']
         self.assertEqual(len(selected), 1)
         self.assertTrue(selected[0]['late_discovered'])
         self.assertEqual(selected[0]['published_at'], '2026-12-08T12:00:00+00:00')
         self.assertEqual(selected[0]['effective_at'], self.at)
+        self.assertFalse(self.evidence('2026-12-27')['selected'])
+
+    def test_friday_refresh_includes_pre_cutoff_publication_exactly_once(self):
+        self.collect()
+        self.at = '2026-12-11T10:01:00+00:00'
+        self.sources.items['releases'].extend([
+            item(FEEDS[4], 'early', '2026-12-11 09:45:00 +0000'),
+            item(FEEDS[4], 'boundary', '2026-12-11 10:00:00 +0000')])
+        self.collect()
+        first = freeze(self.db, '2026-12-11', '2026-12-11T10:05:00+00:00')
+        self.assertEqual([s['url'] for s in first['selected']], [url(FEEDS[4], 'early')])
+        self.assertFalse(first['selected'][0]['late_discovered'])
+        following = freeze(self.db, '2026-12-18', '2026-12-18T10:05:00+00:00')
+        self.assertEqual([s['url'] for s in following['selected']], [url(FEEDS[4], 'boundary')])
+
+    def test_changed_pubdate_does_not_reannounce_notice(self):
+        self.at = '2026-12-09T12:00:00+00:00'
+        notice = self.sources.items['security'][0]
+        notice['pubDate'] = '2026-12-08 12:00:00 +0000'
+        self.collect()
+        first = freeze(self.db, '2026-12-11', '2026-12-11T10:05:00+00:00')
+        self.assertEqual(first['selected'][0]['classification'], 'new')
+        self.at = '2026-12-14T12:00:00+00:00'
+        notice['pubDate'] = '2026-12-14 11:00:00 +0000'
+        self.collect()
+        self.collect()
+        entry, = self.evidence('2026-12-18')['selected']
+        self.assertEqual(entry['classification'], 'revised')
+        self.assertEqual(entry['published_at'], '2026-12-08T12:00:00+00:00')
+        self.assertEqual([r['kind'] for r in entry['changes']], ['feed_change'])
+
+    def test_article_and_excerpt_follow_cutoff_even_when_body_recurs(self):
+        self.at = '2026-12-08T12:00:00+00:00'
+        notice = self.sources.items['security'][0]
+        notice['pubDate'] = '2026-12-08 11:00:00 +0000'
+        self.collect()
+        for day, body in [(9, article(body='Changed guidance for operators who have upgraded their management plane.')),
+                          (10, article())]:
+            self.at = f'2026-12-{day:02}T12:00:00+00:00'
+            self.sources.articles[notice['link']] = body
+            self.collect()
+        self.at = '2026-12-11T10:01:00+00:00'
+        notice['description'] = 'After cutoff'
+        self.sources.articles[notice['link']] = article(body='After cutoff guidance that should be held for the next weekly issue.')
+        self.collect()
+        entry, = self.evidence('2026-12-11')['selected']
+        self.assertFalse(entry['article_evidence_after_cutoff'])
+        self.assertEqual(entry['article_evidence_at'], '2026-12-10T12:00:00+00:00')
+        self.assertEqual(entry['article_evidence'], parse_article(article()))
+        self.assertEqual(entry['excerpt'], 'Public excerpt ...')
+        self.assertNotIn('After cutoff', json.dumps(entry))
+        next_entry, = self.evidence('2026-12-18')['selected']
+        self.assertIn('After cutoff', next_entry['article_evidence']['text'])
+        self.assertEqual(next_entry['classification'], 'revised')
+
+    def test_first_article_after_cutoff_is_labeled(self):
+        self.at = '2026-12-11T10:01:00+00:00'
+        self.sources.items['security'][0]['pubDate'] = '2026-12-11 09:45:00 +0000'
+        self.collect()
+        entry, = self.evidence('2026-12-11')['selected']
+        self.assertTrue(entry['article_evidence_after_cutoff'])
+        self.assertIn('post-cutoff', entry['article_warning'])
+        self.assertEqual(entry['article_evidence_at'], self.at)
+
+    def test_truncated_http_response_does_not_stop_other_feeds(self):
+        network = Fetcher(pause=0)
+        response = MagicMock()
+        response.url = FEEDS[0].url
+        response.read.side_effect = IncompleteRead(b'partial', 40)
+        def fetch(link):
+            return network(link) if link == response.url else self.sources(link)
+        with patch.object(network.opener, 'open') as op, patch('time.sleep'):
+            op.return_value.__enter__.return_value = response
+            result = collect(self.db, fetch, lambda: self.at)
+            self.assertEqual(op.call_count, 3)
+        self.assertEqual([f['status'] for f in result['feeds']], ['gap'] + ['ok'] * 5)
+
+    def test_truncated_content_length_retries_then_recovers(self):
+        network = Fetcher(pause=0)
+        response = MagicMock()
+        response.url = FEEDS[0].url
+        response.status = 200
+        raw = rss(FEEDS[0], self.sources.items['security'])
+        def read(limit):
+            response.length = 40 if response.read.call_count == 1 else 0
+            return raw[:-40] if response.length else raw
+        response.read.side_effect = read
+        with patch.object(network.opener, 'open') as op, patch('time.sleep'):
+            op.return_value.__enter__.return_value = response
+            self.assertEqual(network(response.url).body, raw)
+            self.assertEqual(op.call_count, 2)
 
     def test_bootstrap_old_article_not_new_and_no_historical_diff(self):
         self.at = '2026-12-10T12:00:00+00:00'

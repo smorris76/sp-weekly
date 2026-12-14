@@ -73,8 +73,16 @@ increase on every run, as intended.
 
 Selection distinguishes publication instants, date-only source revisions and
 first observation. A first-seen old item is historical, not newly released now.
-For subsequent discoveries from an earlier reporting week, publications carry at
-first observation. Date-only and undated revisions also use first observation;
+The final refresh can discover a publication after 04:00 and before the freeze.
+Its original RSS timestamp determines eligibility for that issue. Later changes
+to the RSS timestamp leave the stored publication instant intact and count as
+feed changes for notices. For an older publication first seen after bootstrap,
+the next issue checks the preceding frozen selection to avoid repeating a new
+item. A missed item carries once at first observation. Run consecutive issues
+in chronological order against the same database. Separate replay databases
+do not share the frozen selections.
+
+Date-only and undated revisions use first observation;
 cutoff-date ambiguity is explicitly marked. Recent bootstrap revision rows
 (the preceding reporting week or later) carry once as **source-reported** changes;
 older rows remain historical inventory. No earlier body diff is inferred from a
@@ -84,6 +92,14 @@ Multiple changes to one notice are grouped; new plus revised counts once as new.
 Rows first observed after a replay cutoff are marked pending, not backdated into
 that frozen issue. Carrying at one observation instant prevents repeat inclusion
 in consecutive, nonoverlapping windows.
+
+For selected notices, the latest successful article fetch strictly before
+cutoff supplies article_evidence. If only a later fetch exists, the earliest
+available version carries article_evidence_after_cutoff and article_warning.
+Use article_evidence_at to date the text. full_article and the feed inventory
+still describe current retrieval status. Keep later changes out of the summary.
+Frozen issues stay immutable. The importer preserves publication dates going
+forward and does not rewrite existing history.
 
 Cold starts, missing cutoff refreshes, polling gaps over 26 hours, failed feeds,
 possible rollover and unavailable full articles are explicit gaps. A successful

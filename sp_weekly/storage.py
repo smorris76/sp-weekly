@@ -123,7 +123,7 @@ def import_items(db, fetch_id, feed, items, now, bootstrap):
             (feed,stable_id,title,url,guid,published_at,first_seen,last_seen,bootstrap)
             VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(feed,stable_id) DO UPDATE SET
             title=excluded.title,url=excluded.url,guid=excluded.guid,
-            published_at=excluded.published_at,last_seen=excluded.last_seen''',
+            last_seen=excluded.last_seen''',
             (feed.key, item['stable_id'], item['title'], item['url'], item['guid'],
              item['published_at'], now, now, bootstrap))
         item_id = db.execute('SELECT id FROM items WHERE feed=? AND stable_id=?',
