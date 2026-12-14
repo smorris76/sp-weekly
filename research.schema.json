@@ -1,0 +1,263 @@
+{
+  "type": "object",
+  "properties": {
+    "cutoff_utc": {
+      "type": "string",
+      "maxLength": 80
+    },
+    "brief": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 900
+          },
+          "reference_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 600
+            },
+            "maxItems": 5
+          }
+        },
+        "required": [
+          "text",
+          "reference_ids"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 5
+    },
+    "mandatory": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 600
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 2500
+          },
+          "perspective": {
+            "type": "string",
+            "maxLength": 1200
+          },
+          "severity": {
+            "type": "string",
+            "maxLength": 150
+          },
+          "affected": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "remediation": {
+            "type": "string",
+            "maxLength": 1500
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                "summary": {
+                  "type": "string",
+                  "maxLength": 1200
+                },
+                "material": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "key",
+                "summary",
+                "material"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "id",
+          "summary",
+          "perspective",
+          "severity",
+          "affected",
+          "remediation",
+          "changes"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 500
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "published_at": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "date_precision": {
+            "type": "string",
+            "enum": [
+              "day",
+              "instant"
+            ]
+          },
+          "source_type": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "secondary"
+            ]
+          },
+          "date_note": {
+            "type": "string",
+            "maxLength": 800
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "title",
+          "published_at",
+          "date_precision",
+          "source_type",
+          "date_note"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 80
+    },
+    "stories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "section": {
+            "type": "string",
+            "enum": [
+              "arista_product",
+              "industry",
+              "competition",
+              "automation"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 2200
+          },
+          "perspective": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "source_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "maxItems": 8
+          }
+        },
+        "required": [
+          "id",
+          "section",
+          "title",
+          "summary",
+          "perspective",
+          "source_ids"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 40
+    },
+    "reviews": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "area": {
+            "type": "string",
+            "enum": [
+              "arista_product",
+              "industry",
+              "competition",
+              "automation"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "searched",
+              "partial",
+              "unavailable"
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 1500
+          }
+        },
+        "required": [
+          "area",
+          "status",
+          "notes"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 4
+    },
+    "editorial_decisions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 1500
+      },
+      "maxItems": 30
+    }
+  },
+  "required": [
+    "cutoff_utc",
+    "brief",
+    "mandatory",
+    "sources",
+    "stories",
+    "reviews",
+    "editorial_decisions"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}
